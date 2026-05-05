@@ -795,7 +795,8 @@ def render_html(stats, analysis, contact_name):
         ]
         cards = "".join(f'<div class="ta-language-card"><span>{label}</span><p>{text(val)}</p></div>' for label, val in items)
         finding = text(patterns.get("key_linguistic_finding", ""), "")
-        return f'<div class="ta-language-grid">{cards}</div>{f"<p class=\"ta-language-note\">{finding}</p>" if finding else ""}'
+        note = f'<p class="ta-language-note">{finding}</p>' if finding else ""
+        return f'<div class="ta-language-grid">{cards}</div>{note}'
 
     simp = pct(scores.get("simp_index", 0))
     loved = pct(scores.get("loved_index", 0))

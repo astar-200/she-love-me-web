@@ -636,11 +636,33 @@ async function extractAndStats(onProgress) {
   log("统计完成", stats.stats.scores || stats.result.stdout);
 }
 
+function setAnalysisModeTag(analysis) {
+  const tag = $("analysisModeTag");
+  if (!tag) return;
+  const mode = analysis?._analysis_mode;
+  const fallback = Boolean(analysis?._llm_fallback_note);
+  tag.hidden = false;
+  tag.className = "analysis-mode-tag";
+  if (mode === "llm") {
+    tag.classList.add("mode-llm");
+    tag.textContent = "模型分析";
+  } else if (fallback) {
+    tag.classList.add("mode-fallback");
+    tag.title = analysis._llm_error || "模型调用失败，已自动切换为本地启发式分析";
+    tag.textContent = "启发式（模型失败）";
+  } else {
+    tag.classList.add("mode-heuristic");
+    tag.textContent = "启发式分析";
+  }
+}
+
 async function runSubtextScan() {
   log("调用模型生成潜台词扫描");
   const data = await api("/api/analyze", { method: "POST", body: { use_llm: true } });
   renderStatus(data.status);
-  log("analysis.json 已生成", { mode: data.analysis._analysis_mode });
+  setAnalysisModeTag(data.analysis);
+  const modeLabel = data.analysis?._analysis_mode === "llm" ? "llm" : (data.analysis?._llm_fallback_note ? "heuristic（模型失败回退）" : "heuristic");
+  log("analysis.json 已生成", { mode: modeLabel, ...(data.analysis?._llm_error ? { llm_error: data.analysis._llm_error } : {}) });
   return data;
 }
 

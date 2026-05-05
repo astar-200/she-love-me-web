@@ -338,24 +338,24 @@ def compute_scores(stats):
     # === 被爱指数 ===
     loved_score = 0.0
 
-    # 对方消息占比
+    # 对方消息占比（需超过 60% 才满分；均等只得 2/3 分）
     their_ratio = their_total / total if total > 0 else 0.5
-    loved_score += 20 * min(their_ratio / 0.5, 1.0)
+    loved_score += 20 * min(their_ratio / 0.6, 1.0)
 
-    # 对方主动发起
-    loved_score += 25 * min(initiative["their_starts"] / max(total_starts * 0.4, 1), 1.0)
+    # 对方主动发起（需超过 50% 才满分；原 40% 过于宽松）
+    loved_score += 25 * min(initiative["their_starts"] / max(total_starts * 0.5, 1), 1.0)
 
-    # 对方回复速度快
+    # 对方回复速度快（我的速度是对方 3 倍以上才满分）
     if their_speed > 0 and my_speed > 0:
         their_responsiveness = my_speed / their_speed
         loved_score += 20 * min(their_responsiveness / 3, 1.0)
 
-    # 对方消息长（用心）
+    # 对方消息更长（需比我长 50% 才满分；原 1.0 即均等就满分，过于宽松）
     my_len = stats["message_length"]["my_avg_chars"]
     their_len = stats["message_length"]["their_avg_chars"]
     if my_len > 0:
         len_ratio = their_len / my_len
-        loved_score += 15 * min(len_ratio / 1.0, 1.0)
+        loved_score += 15 * min(len_ratio / 1.5, 1.0)
 
     # 对方说晚安主动
     if total_goodnight > 0:
@@ -378,10 +378,21 @@ def compute_scores(stats):
         cold_score += 30
     cold_index = min(int(cold_score), 100)
 
+    # === 小样本收缩（消息 < 100 条时向中性值 50 靠拢，降低噪声影响）===
+    low_sample = total < 100
+    if low_sample:
+        # 样本越少收缩越强：100 条时不收缩，10 条时收缩 45%
+        shrink = max(0.0, 1.0 - total / 100) * 0.45
+        simp_index  = int(simp_index  + (50 - simp_index)  * shrink)
+        loved_index = int(loved_index + (50 - loved_index) * shrink)
+        cold_index  = int(cold_index  + (50 - cold_index)  * shrink)
+
     return {
         "simp_index": simp_index,
         "loved_index": loved_index,
         "cold_index": cold_index,
+        "low_sample": low_sample,
+        "sample_size": total,
     }
 
 

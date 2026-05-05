@@ -952,6 +952,59 @@ select:focus {
   gap: 18px;
 }
 
+.report-head-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.analysis-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+
+.analysis-mode-tag::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.analysis-mode-tag.mode-llm {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.analysis-mode-tag.mode-llm::before {
+  background: var(--accent);
+}
+
+.analysis-mode-tag.mode-heuristic {
+  background: color-mix(in srgb, var(--ink-soft) 14%, transparent);
+  color: var(--ink-soft);
+}
+
+.analysis-mode-tag.mode-heuristic::before {
+  background: var(--ink-soft);
+}
+
+.analysis-mode-tag.mode-fallback {
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  color: #b45309;
+}
+
+.analysis-mode-tag.mode-fallback::before {
+  background: #f59e0b;
+}
+
 .report-slot {
   margin-top: 16px;
   padding-top: 14px;

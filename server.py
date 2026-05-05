@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import mimetypes
 import os
@@ -125,6 +126,7 @@ def script_path(name: str) -> Path:
 def run_script(name: str, args: list[str], timeout: int = 900) -> dict[str, Any]:
     ensure_dirs()
     cmd = [sys.executable, str(script_path(name)), *args]
+    child_env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     proc = subprocess.run(
         cmd,
         cwd=str(RUNTIME_ROOT),
@@ -133,6 +135,7 @@ def run_script(name: str, args: list[str], timeout: int = 900) -> dict[str, Any]
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        env=child_env,
     )
     payload = parse_jsonish(proc.stdout)
     result = {
@@ -720,7 +723,7 @@ def call_openai(prompt: str) -> dict[str, Any]:
     api_key = LLM_CONFIG.get("api_key", "")
     model = LLM_CONFIG.get("model", PROVIDER_DEFAULTS["openai"]["model"])
     if not api_key:
-        raise AppError("未配置 API Key，已改用启发式分析。", 400)
+        raise AppError("未配置 API Key", 400)
 
     payload = {
         "model": model,
@@ -731,9 +734,10 @@ def call_openai(prompt: str) -> dict[str, Any]:
         "temperature": 0.4,
         "max_tokens": LLM_MAX_OUTPUT_TOKENS,
     }
+    body_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{base_url}/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
+        data=body_bytes,
         headers={
             **LLM_HTTP_HEADERS,
             "Authorization": f"Bearer {api_key}",
@@ -746,9 +750,25 @@ def call_openai(prompt: str) -> dict[str, Any]:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise AppError(f"模型服务返回错误: {exc.code}", 502, detail)
+        raise AppError(f"模型服务返回错误: HTTP {exc.code}", 502, {
+            "http_code": exc.code,
+            "endpoint": f"{base_url}/chat/completions",
+            "request_bytes": len(body_bytes),
+            "detail": detail,
+        })
+    except (http.client.RemoteDisconnected, ConnectionResetError) as exc:
+        raise AppError(
+            f"服务器断开连接未返回响应（请求体 {len(body_bytes):,} 字节）。"
+            "可能原因：① 代理对请求体大小有限制；② BaseURL 配置有误；③ Key 无权访问此模型。"
+            "建议：缩小聊天记录截断上限，或更换支持大请求的中转。",
+            502,
+            {"endpoint": f"{base_url}/chat/completions", "request_bytes": len(body_bytes)},
+        )
     except Exception as exc:
-        raise AppError(f"模型调用失败: {exc}", 502)
+        raise AppError(f"模型调用失败: {type(exc).__name__}: {exc}", 502, {
+            "endpoint": f"{base_url}/chat/completions",
+            "request_bytes": len(body_bytes),
+        })
 
     return parse_llm_json(body["choices"][0]["message"]["content"])
 
@@ -758,7 +778,7 @@ def call_anthropic(prompt: str) -> dict[str, Any]:
     api_key = LLM_CONFIG.get("api_key", "")
     model = LLM_CONFIG.get("model", PROVIDER_DEFAULTS["anthropic"]["model"])
     if not api_key:
-        raise AppError("未配置 API Key，已改用启发式分析。", 400)
+        raise AppError("未配置 API Key", 400)
 
     payload = {
         "model": model,
@@ -766,9 +786,10 @@ def call_anthropic(prompt: str) -> dict[str, Any]:
         "temperature": 0.4,
         "messages": [{"role": "user", "content": prompt}],
     }
+    body_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{base_url}/messages",
-        data=json.dumps(payload).encode("utf-8"),
+        data=body_bytes,
         headers={
             **LLM_HTTP_HEADERS,
             "x-api-key": api_key,
@@ -788,9 +809,25 @@ def call_anthropic(prompt: str) -> dict[str, Any]:
                 502,
                 detail,
             )
-        raise AppError(f"Anthropic 服务返回错误: {exc.code}", 502, detail)
+        raise AppError(f"Anthropic 服务返回错误: HTTP {exc.code}", 502, {
+            "http_code": exc.code,
+            "endpoint": f"{base_url}/messages",
+            "request_bytes": len(body_bytes),
+            "detail": detail,
+        })
+    except (http.client.RemoteDisconnected, ConnectionResetError) as exc:
+        raise AppError(
+            f"服务器断开连接未返回响应（请求体 {len(body_bytes):,} 字节）。"
+            "可能原因：① 代理对请求体大小有限制；② BaseURL 配置有误；③ Key 无权访问此模型。"
+            "建议：缩小聊天记录截断上限，或更换支持大请求的中转。",
+            502,
+            {"endpoint": f"{base_url}/messages", "request_bytes": len(body_bytes)},
+        )
     except Exception as exc:
-        raise AppError(f"Anthropic 调用失败: {exc}", 502)
+        raise AppError(f"Anthropic 调用失败: {type(exc).__name__}: {exc}", 502, {
+            "endpoint": f"{base_url}/messages",
+            "request_bytes": len(body_bytes),
+        })
 
     content_blocks = body.get("content", [])
     text = "\n".join(block.get("text", "") for block in content_blocks if isinstance(block, dict))
@@ -802,16 +839,17 @@ def call_gemini(prompt: str) -> dict[str, Any]:
     api_key = LLM_CONFIG.get("api_key", "")
     model = LLM_CONFIG.get("model", PROVIDER_DEFAULTS["gemini"]["model"])
     if not api_key:
-        raise AppError("未配置 API Key，已改用启发式分析。", 400)
+        raise AppError("未配置 API Key", 400)
 
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.4, "maxOutputTokens": LLM_MAX_OUTPUT_TOKENS},
     }
     url = f"{base_url}/models/{model}:generateContent?key={api_key}"
+    body_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
-        data=json.dumps(payload).encode("utf-8"),
+        data=body_bytes,
         headers={**LLM_HTTP_HEADERS, "Content-Type": "application/json"},
         method="POST",
     )
@@ -820,9 +858,25 @@ def call_gemini(prompt: str) -> dict[str, Any]:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise AppError(f"Gemini 服务返回错误: {exc.code}", 502, detail)
+        raise AppError(f"Gemini 服务返回错误: HTTP {exc.code}", 502, {
+            "http_code": exc.code,
+            "endpoint": f"{base_url}/models/{model}:generateContent",
+            "request_bytes": len(body_bytes),
+            "detail": detail,
+        })
+    except (http.client.RemoteDisconnected, ConnectionResetError) as exc:
+        raise AppError(
+            f"服务器断开连接未返回响应（请求体 {len(body_bytes):,} 字节）。"
+            "可能原因：① 代理对请求体大小有限制；② BaseURL 配置有误；③ Key 无权访问此模型。"
+            "建议：缩小聊天记录截断上限，或更换支持大请求的中转。",
+            502,
+            {"endpoint": f"{base_url}/models/{model}:generateContent", "request_bytes": len(body_bytes)},
+        )
     except Exception as exc:
-        raise AppError(f"Gemini 调用失败: {exc}", 502)
+        raise AppError(f"Gemini 调用失败: {type(exc).__name__}: {exc}", 502, {
+            "endpoint": f"{base_url}/models/{model}:generateContent",
+            "request_bytes": len(body_bytes),
+        })
 
     candidates = body.get("candidates", [])
     parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
@@ -833,15 +887,31 @@ def call_gemini(prompt: str) -> dict[str, Any]:
 def make_analysis(use_llm: bool) -> dict[str, Any]:
     stats = read_json(DATA_ROOT / "stats.json")
     contact = get_contact_name()
+    llm_error: str | None = None
+
     if use_llm:
         chat_path = DATA_ROOT / "chat_history.txt"
         chat = chat_path.read_text(encoding="utf-8", errors="replace") if chat_path.exists() else ""
-        analysis = call_llm_analysis(stats, contact, chat)
-        analysis["_analysis_mode"] = "llm"
-    else:
-        analysis = summarize_stats(stats, contact)
-        analysis["_analysis_mode"] = "heuristic"
-    (DATA_ROOT / "analysis.json").write_text(json.dumps(analysis, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            analysis = call_llm_analysis(stats, contact, chat)
+            analysis["_analysis_mode"] = "llm"
+            (DATA_ROOT / "analysis.json").write_text(
+                json.dumps(analysis, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            return analysis
+        except AppError as exc:
+            llm_error = str(exc)
+        except Exception as exc:
+            llm_error = f"{type(exc).__name__}: {exc}"
+
+    analysis = summarize_stats(stats, contact)
+    analysis["_analysis_mode"] = "heuristic"
+    if llm_error:
+        analysis["_llm_error"] = llm_error
+        analysis["_llm_fallback_note"] = "模型调用失败，已自动切换为本地启发式分析。报告数据来自统计算法，不含原话引用。"
+    (DATA_ROOT / "analysis.json").write_text(
+        json.dumps(analysis, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return analysis
 
 
